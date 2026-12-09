@@ -459,7 +459,7 @@ function renderMyTradeItems() {
   const renderSection = (title, items, kind) => `
     <section class="my-items-section">
       <h2 class="trader-head"><span>${title}</span></h2>
-      ${items.length === 0 ? `<p class="empty-note">Nothing here yet — tap "${kind === 'offering' ? 'Offer for trade' : 'Seek in trade'}" on a card to add.</p>` : ''}
+      ${items.length === 0 ? `<p class="empty-note">Nothing here yet — ${kind === 'offering' ? 'tap "↻ Trade?" on a card in your Collection to add.' : 'tap "↺ Seek in trade" on a card in your Wish List to add.'}</p>` : ''}
       <div class="grid grid-tight">
         ${items.map((it) => {
           const src = it.photo || catalogImageFor(it.catalogId);
