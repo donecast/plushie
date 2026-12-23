@@ -22,6 +22,8 @@ async function loadAdminUsers() {
   }
   try {
     state.adminUsers = await data.adminListUsers();
+    state.adminUsersError = false;
+    state.ready.add('admin');
     // Also surface counts on the Tools strip badges. Non-fatal if any
     // of these fails — the queues still open from their buttons.
     const [disp, cats, photos, reports, dels, incomplete] = await Promise.allSettled([
@@ -37,12 +39,15 @@ async function loadAdminUsers() {
     if (photos.status === 'fulfilled') state.adminPendingPhotos = photos.value;
     if (reports.status === 'fulfilled') state.adminOpenReports = reports.value;
     if (dels.status === 'fulfilled') state.adminDeletionRequests = dels.value;
+    state.adminIncompleteError = incomplete.status !== 'fulfilled';
     if (incomplete.status === 'fulfilled') state.adminIncompleteSignups = incomplete.value;
+    else console.error('adminListIncompleteSignups', incomplete.reason);
     // For Sale orders, for the "needs attention" badge. Non-fatal, same as above.
     try { state.adminMarketOrders = await data.adminListMarketOrders(); }
     catch (err) { console.error('adminListMarketOrders', err); state.adminMarketOrders = null; }
   } catch (err) {
     console.error('adminListUsers', err);
+    state.adminUsersError = true;
     toast('Could not load users.');
   }
 }
@@ -130,6 +135,14 @@ function renderAdminUserList() {
   // scoped to the row map above, so re-derive a local formatter here.
   const fmtDate = (iso) => iso ? new Date(iso).toLocaleDateString() : '—';
   const incomplete = state.adminIncompleteSignups || [];
+  // Not loaded yet / failed must never read as "no users" or "none".
+  const usersReady = state.ready.has('admin');
+  const usersPlaceholder = state.adminUsersError
+    ? '<p class="dim">Could not load users. Refresh to try again.</p>'
+    : loadingPlaceholder('Summoning the users…');
+  const incompletePlaceholder = state.adminIncompleteError || state.adminUsersError
+    ? '<p class="dim">Could not load incomplete sign-ups. Refresh to try again.</p>'
+    : loadingPlaceholder('Summoning incomplete sign-ups…');
   const fmtWhen = (iso) => iso ? new Date(iso).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : null;
   const followupCell = (u) => {
     if (!u.last_followup_at) return '<span class="dim">Never</span>';
@@ -164,7 +177,9 @@ function renderAdminUserList() {
     ${incomplete.length ? `<table class="admin-table admin-incomplete-table">
       <thead><tr><th>Email</th><th>Signed up</th><th>Status</th><th>Followed up</th><th></th></tr></thead>
       <tbody>${incompleteRows}</tbody>
-    </table>` : '<p class="dim">None — everyone who signed up finished setup. 🖤</p>'}`;
+    </table>` : state.adminIncompleteSignups && !state.adminIncompleteError
+      ? '<p class="dim">None — everyone who signed up finished setup. 🖤</p>'
+      : incompletePlaceholder}`;
   const pendingPhotoBadge = (state.adminPendingPhotos || []).length
     ? `<span class="badge badge-form">${state.adminPendingPhotos.length} pending</span>` : '';
   document.getElementById('admin-content').innerHTML = `
@@ -242,12 +257,12 @@ function renderAdminUserList() {
       <div id="admin-backfill-log" class="admin-backfill-log hidden"></div>
     </section>
     <h2 class="trader-head"><span>Users</span>
-      <button class="btn-ghost" data-admin-action="download-users-csv">⬇ Download CSV</button>
+      <button class="btn-ghost" data-admin-action="download-users-csv" ${usersReady ? '' : 'disabled'}>⬇ Download CSV</button>
     </h2>
-    <table class="admin-table">
+    ${usersReady ? `<table class="admin-table">
       <thead><tr><th>Username</th><th>Email</th><th>Name</th><th>Joined</th><th class="admin-num">Coll.</th><th class="admin-num">Wish</th><th class="admin-num">Trade</th><th>Last seen</th><th class="dim">Fb (g/m/b)</th><th></th></tr></thead>
       <tbody>${rows}</tbody>
-    </table>
+    </table>` : usersPlaceholder}
     ${incompleteSection}
   `;
 }

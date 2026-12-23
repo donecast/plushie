@@ -1296,7 +1296,7 @@ function render() {
       ? `${(state.adminOpenReports || []).length} open report${(state.adminOpenReports || []).length === 1 ? '' : 's'}`
       : state.adminUserView
         ? `Inspecting @${state.adminUserView.user.username}`
-        : `${adminUserCount} user${adminUserCount === 1 ? '' : 's'}`;
+        : !state.ready.has('admin') ? '' : `${adminUserCount} user${adminUserCount === 1 ? '' : 's'}`;
   } else if (tab === 'home') {
     renderSocial();
   }
