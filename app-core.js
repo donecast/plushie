@@ -100,6 +100,9 @@ const state = {
 
   // ─── Admin state ──────────────────────────────────────────────────
   adminUsers: [],             // list of all profiles + feedback
+  adminUsersError: false,     // last user-list load failed (never shown as "no users")
+  adminIncompleteSignups: null, // null until loaded; [] means genuinely none
+  adminIncompleteError: false,
   adminUserView: null,        // { user, snapshot } when drilled into a user
   adminPendingCatalog: [],    // pending catalog_items waiting for admin review
   adminPendingPhotos: [],     // pending photo suggestions waiting for admin review

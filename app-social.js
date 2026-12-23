@@ -3248,6 +3248,11 @@ async function boot() {
   ]);
   state.pensOwned = pensOwned;
   render();
+  // A refresh while on Admin restores that tab without a tab click, and the
+  // click is what normally loads its lists — so load them here too.
+  if (state.tab === 'admin') {
+    loadAdminUsers().then(() => { if (state.tab === 'admin') render(); });
+  }
   // Social is the landing tab — load its feed/friends/requests and
   // repaint when ready (also fires friend-request notifications + badge).
   loadSocialData().then(() => {
