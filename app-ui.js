@@ -185,6 +185,14 @@ async function onCardClickInner(btn) {
   }
 }
 
+// Getting a plush takes it off the wish list, same as "Got It!". keepPhoto:
+// the collection row may point at the same stored picture.
+async function clearFulfilledWish(catalogId) {
+  for (const wish of state.wishlist.filter((x) => x.catalogId === catalogId)) {
+    await data.delete('wishlist', wish.id, { keepPhoto: true });
+  }
+}
+
 // One-tap add from a catalog card. No modal; commits a record with
 // catalog-sourced fields and sensible defaults. If the user already owns
 // this catalog id (collection only), bumps quantity on the existing row
@@ -209,6 +217,7 @@ async function addFromCatalog(catalogId, kind, { customize = false } = {}) {
         const existing = owned[0];
         const next = (existing.quantity || 1) + 1;
         await data.put('collection', { ...existing, quantity: next, updatedAt: Date.now() });
+        await clearFulfilledWish(cat.id);
         await loadAll();
         // Stay on whatever tab the user is on — don't jump to Collection.
         render();
@@ -292,6 +301,7 @@ async function addFromCatalog(catalogId, kind, { customize = false } = {}) {
   }
 
   await data.put(kind, record);
+  if (kind === 'collection') await clearFulfilledWish(cat.id);
   await loadAll();
   // Stay on Catalog when adding from there — keeps the user's place in
   // the grid so they can keep marking items. Just confirm with a toast.
