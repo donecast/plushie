@@ -12,9 +12,11 @@ Runs unauthenticated and read-only. Each run it:
   4. for each still-uncovered target, checks Plushie Dreadfuls' Okendo customer
      reviews for photos (multi-variant products are split by the review's
      variantId, so each colour is handled on its own),
-  5. builds a numbered contact-sheet montage per find, uploads it to a temp
-     image host (litterbox 72h, with uguu/tmpfiles as short-lived fallbacks),
-     and writes /tmp/pw_finds.json.
+  5. writes /tmp/pw_finds.json: up to MAX_OPTIONS numbered photos per find.
+
+The photo links are the review host's own public images, so Slack shows them
+directly and they don't expire. (There used to be a contact sheet uploaded to a
+temp image host; that host now refuses script uploads.)
 
 The scheduled agent reads pw_finds.json, posts new finds to Slack
 #biz-pc-build, and applies the human's pick (insert catalog_photos + catalog_variant_covers via
@@ -22,9 +24,9 @@ MCP). This script does NO writes and needs no secrets — handles/variant ids ar
 already public on the storefront.
 
 Usage:  python3 scripts/plush_photo_watch.py
-Output: /tmp/pw_finds.json  (+ /tmp/pw_montage_*.jpg, uploaded)
+Output: /tmp/pw_finds.json
 """
-import json, re, io, os, sys, time, urllib.request, urllib.error
+import json, re, sys, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 SUPABASE_URL = "https://ixymtbrvtysikhuitfta.supabase.co"
@@ -32,8 +34,8 @@ ANON_KEY = "sb_publishable_QHMgOMOWHLTPhjW5S07Ryg_WqfaY0aR"
 OKENDO_SUB = "6ac55ea6-967a-48aa-a7d9-0cd454ae4e18"
 # An honest, plain name. The store's bot check refuses a bare "Mozilla/5.0" with
 # a 403 and lets a client that says what it is through.
-AGENT = "photo-watch/1.0"
-UA = {"User-Agent": AGENT, "Accept": "application/json"}
+UA = {"User-Agent": "photo-watch/1.0", "Accept": "application/json"}
+MAX_OPTIONS = 6   # enough to choose from without flooding a Slack thread
 
 # ── tiny HTTP helpers ───────────────────────────────────────────────
 def _get_json(url, headers=UA, timeout=40):
@@ -173,114 +175,14 @@ def photos_by_variant(reviews):
                 out.setdefault(vid, []).append({'url': normalize_url(u), 'media_id': mid})
     return out
 
-# ── montage + upload ────────────────────────────────────────────────
-def build_montage(label, options, out_path):
-    from PIL import Image, ImageDraw, ImageFont
-    cell, cols, pad, labelh = 420, 4, 10, 46
-    def fetch(u):
-        req = urllib.request.Request(u, headers={"User-Agent": AGENT})
-        with urllib.request.urlopen(req, timeout=60) as r:
-            return Image.open(io.BytesIO(r.read())).convert("RGB")
-    def tile(opt):
-        try:
-            return (opt['n'], fetch(opt['url']))
-        except Exception:
-            return None
-    # A few at a time: one by one, a full run overran the scheduled job's limit.
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        tiles = [t for t in pool.map(tile, options) if t]
-    if not tiles:
-        return None
-    rows = (len(tiles) + cols - 1) // cols
-    W, H = cols * cell + (cols + 1) * pad, rows * cell + (rows + 1) * pad
-    canvas = Image.new("RGB", (W, H), (28, 22, 38))
+def photo_opens(opt):
+    """False for a photo the review host no longer serves (it answers 403)."""
+    req = urllib.request.Request(opt["url"], headers={"User-Agent": UA["User-Agent"]}, method="HEAD")
     try:
-        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 30)
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.headers.get_content_maintype() == "image"
     except Exception:
-        font = ImageFont.load_default()
-    for i, (n, im) in enumerate(tiles):
-        im.thumbnail((cell - labelh, cell - labelh))
-        rr, cc = i // cols, i % cols
-        x, y = pad + cc * (cell + pad), pad + rr * (cell + pad)
-        tile = Image.new("RGB", (cell, cell), (45, 38, 58))
-        tile.paste(im, ((cell - im.width) // 2, labelh + (cell - labelh - im.height) // 2))
-        td = ImageDraw.Draw(tile)
-        td.rectangle([0, 0, cell, labelh], fill=(120, 60, 140))
-        td.text((12, 6), f"#{n}", font=font, fill=(255, 255, 255))
-        canvas.paste(tile, (x, y))
-    canvas.save(out_path, quality=85)
-    return out_path
-
-def _multipart(fields, files):
-    """Build a multipart/form-data body. files: [(field, filename, ctype, bytes)]."""
-    boundary = "----pwwatch7f3a2b"
-    body = b""
-    for name, value in fields:
-        body += (f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n'
-                 ).encode() + value.encode() + b"\r\n"
-    for name, filename, ctype, data in files:
-        body += (f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"; '
-                 f'filename="{filename}"\r\nContent-Type: {ctype}\r\n\r\n').encode() + data + b"\r\n"
-    body += f"--{boundary}--\r\n".encode()
-    return boundary, body
-
-def _post_multipart(url, fields, files, timeout=90):
-    boundary, body = _multipart(fields, files)
-    req = urllib.request.Request(url, data=body, headers={
-        "Content-Type": f"multipart/form-data; boundary={boundary}",
-        "User-Agent": AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read().decode().strip()
-
-def _up_litterbox(name, data):
-    """litterbox.catbox.moe — 72h retention. Returns a bare URL string."""
-    out = _post_multipart("https://litterbox.catbox.moe/resources/internals/api.php",
-                          [("reqtype", "fileupload"), ("time", "72h")],
-                          [("fileToUpload", name, "image/jpeg", data)])
-    return out if out.startswith("http") else None
-
-def _up_uguu(name, data):
-    """uguu.se — ~3h retention. JSON response."""
-    out = _post_multipart("https://uguu.se/upload", [], [("files[]", name, "image/jpeg", data)])
-    u = (json.loads(out).get("files") or [{}])[0].get("url")
-    return u if u and u.startswith("http") else None
-
-def _up_tmpfiles(name, data):
-    """tmpfiles.org — ~1h retention. Needs /dl/ inserted for a direct image URL."""
-    out = _post_multipart("https://tmpfiles.org/api/v1/upload", [], [("file", name, "image/jpeg", data)])
-    u = ((json.loads(out).get("data") or {}).get("url") or "")
-    return u.replace("tmpfiles.org/", "tmpfiles.org/dl/", 1) if u.startswith("http") else None
-
-# Ordered by retention: litterbox is the only host that outlives a 4-day run
-# cadence, so it stays first and gets retries. The rest are last-resort so a run
-# is never montage-less — their links die fast, so a stale one means "re-post".
-UPLOAD_HOSTS = [("litterbox", _up_litterbox, 3), ("uguu", _up_uguu, 1), ("tmpfiles", _up_tmpfiles, 1)]
-
-def upload_montage(path):
-    """Upload a montage to the first temp host that accepts it. None if all fail.
-
-    litterbox 500s intermittently (it did on 2026-08-01, costing that run its
-    contact sheets), so every host is retried with backoff before falling over.
-    """
-    with open(path, "rb") as f:
-        data = f.read()
-    name = os.path.basename(path)
-    for host, fn, tries in UPLOAD_HOSTS:
-        for attempt in range(1, tries + 1):
-            try:
-                url = fn(name, data)
-                if url:
-                    if host != UPLOAD_HOSTS[0][0]:
-                        print(f"note: {name} uploaded via fallback host {host} "
-                              f"(short retention — re-post if the link dies)", file=sys.stderr)
-                    return url
-                raise ValueError("host returned no URL")
-            except Exception as e:
-                print(f"upload {host} attempt {attempt}/{tries} failed for {name}: {e}",
-                      file=sys.stderr)
-                if attempt < tries:
-                    time.sleep(2 ** attempt)
-    return None
+        return False
 
 # ── main ────────────────────────────────────────────────────────────
 def main():
@@ -319,7 +221,8 @@ def main():
                     continue
                 finds.append({"kind": "variant", "name": p.get("title"), "handle": handle,
                               "variant_id": vid, "variant_name": vtitle,
-                              "options": [{"n": i + 1, **o} for i, o in enumerate(opts)]})
+                              "total_photos": len(opts),
+                              "options": opts[:MAX_OPTIONS]})
         else:
             if handle in excluded:
                 continue
@@ -331,16 +234,15 @@ def main():
                 continue
             finds.append({"kind": "product", "name": p.get("title"), "handle": handle,
                           "variant_id": None, "variant_name": None,
-                          "options": [{"n": i + 1, **o} for i, o in enumerate(opts)]})
+                              "total_photos": len(opts),
+                              "options": opts[:MAX_OPTIONS]})
 
-    # Build + upload a montage per find.
-    for i, f in enumerate(finds):
-        label = f["name"] + (f" — {f['variant_name']}" if f["variant_name"] else "")
-        path = f"/tmp/pw_montage_{i}_{(f['variant_id'] or f['handle'])[:24]}.jpg"
-        if build_montage(label, f["options"], path):
-            f["montage_url"] = upload_montage(path)
-        else:
-            f["montage_url"] = None
+    # Number only the photos that still open; a find with none left is dropped.
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for f in finds:
+            live = [o for o, ok in zip(f["options"], pool.map(photo_opens, f["options"])) if ok]
+            f["options"] = [{"n": i + 1, **o} for i, o in enumerate(live)]
+    finds = [f for f in finds if f["options"]]
 
     json.dump(finds, open("/tmp/pw_finds.json", "w"), indent=2)
     # `checked` = the store-only full plushes still needing a picture (the small
@@ -349,7 +251,7 @@ def main():
     print(f"full plushes still needing a picture: {checked} (of {len(candidates)} released)  |  NEW photos found: {len(finds)}")
     for f in finds:
         label = f["name"] + (f" — {f['variant_name']}" if f["variant_name"] else "")
-        print(f"  • {label}  ({len(f['options'])} photos)  {f.get('montage_url') or '[no montage]'}")
+        print(f"  • {label}  ({f['total_photos']} photos)")
     return finds
 
 if __name__ == "__main__":
