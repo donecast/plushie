@@ -17,7 +17,7 @@ Runs unauthenticated and read-only. Each run it:
      and writes /tmp/pw_finds.json.
 
 The scheduled agent reads pw_finds.json, posts new finds to Slack
-#plush-crypt-coding,
+#biz-pc-build,
 and applies the human's pick (insert catalog_photos + catalog_variant_covers via
 MCP). This script does NO writes and needs no secrets — handles/variant ids are
 already public on the storefront.
@@ -30,7 +30,10 @@ import json, re, io, os, sys, time, urllib.request, urllib.error
 SUPABASE_URL = "https://ixymtbrvtysikhuitfta.supabase.co"
 ANON_KEY = "sb_publishable_QHMgOMOWHLTPhjW5S07Ryg_WqfaY0aR"
 OKENDO_SUB = "6ac55ea6-967a-48aa-a7d9-0cd454ae4e18"
-UA = {"User-Agent": "Mozilla/5.0", "Accept": "application/json"}
+# An honest, plain name. The store's bot check refuses a bare "Mozilla/5.0" with
+# a 403 and lets a client that says what it is through.
+AGENT = "photo-watch/1.0"
+UA = {"User-Agent": AGENT, "Accept": "application/json"}
 
 # ── tiny HTTP helpers ───────────────────────────────────────────────
 def _get_json(url, headers=UA, timeout=40):
@@ -44,11 +47,14 @@ def fetch_feed():
         try:
             d = _get_json(f"https://plushiedreadfuls.com/products.json?limit=250&page={pg}")
         except Exception as e:
-            print(f"feed page {pg} failed: {e}", file=sys.stderr); break
+            # A missing page must never read as "nothing new": stop the run.
+            sys.exit(f"feed page {pg} failed: {e}")
         ps = d.get("products", [])
         if not ps:
             break
         prods += ps
+    if not prods:
+        sys.exit("the store's product feed came back empty")
     return prods
 
 def fetch_excluded():
@@ -172,7 +178,7 @@ def build_montage(label, options, out_path):
     from PIL import Image, ImageDraw, ImageFont
     cell, cols, pad, labelh = 420, 4, 10, 46
     def fetch(u):
-        req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
+        req = urllib.request.Request(u, headers={"User-Agent": AGENT})
         with urllib.request.urlopen(req, timeout=60) as r:
             return Image.open(io.BytesIO(r.read())).convert("RGB")
     tiles = []
@@ -220,7 +226,7 @@ def _post_multipart(url, fields, files, timeout=90):
     boundary, body = _multipart(fields, files)
     req = urllib.request.Request(url, data=body, headers={
         "Content-Type": f"multipart/form-data; boundary={boundary}",
-        "User-Agent": "Mozilla/5.0"})
+        "User-Agent": AGENT})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read().decode().strip()
 
