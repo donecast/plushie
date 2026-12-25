@@ -17,8 +17,7 @@ Runs unauthenticated and read-only. Each run it:
      and writes /tmp/pw_finds.json.
 
 The scheduled agent reads pw_finds.json, posts new finds to Slack
-#biz-pc-build,
-and applies the human's pick (insert catalog_photos + catalog_variant_covers via
+#biz-pc-build, and applies the human's pick (insert catalog_photos + catalog_variant_covers via
 MCP). This script does NO writes and needs no secrets — handles/variant ids are
 already public on the storefront.
 
@@ -26,6 +25,7 @@ Usage:  python3 scripts/plush_photo_watch.py
 Output: /tmp/pw_finds.json  (+ /tmp/pw_montage_*.jpg, uploaded)
 """
 import json, re, io, os, sys, time, urllib.request, urllib.error
+from concurrent.futures import ThreadPoolExecutor
 
 SUPABASE_URL = "https://ixymtbrvtysikhuitfta.supabase.co"
 ANON_KEY = "sb_publishable_QHMgOMOWHLTPhjW5S07Ryg_WqfaY0aR"
@@ -181,12 +181,14 @@ def build_montage(label, options, out_path):
         req = urllib.request.Request(u, headers={"User-Agent": AGENT})
         with urllib.request.urlopen(req, timeout=60) as r:
             return Image.open(io.BytesIO(r.read())).convert("RGB")
-    tiles = []
-    for opt in options:
+    def tile(opt):
         try:
-            tiles.append((opt['n'], fetch(opt['url'])))
+            return (opt['n'], fetch(opt['url']))
         except Exception:
-            continue
+            return None
+    # A few at a time: one by one, a full run overran the scheduled job's limit.
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        tiles = [t for t in pool.map(tile, options) if t]
     if not tiles:
         return None
     rows = (len(tiles) + cols - 1) // cols
