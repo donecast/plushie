@@ -1,6 +1,6 @@
 -- ============================================================
 -- Plushie tracker — migration 0115: getting a plush takes it off the wish list
--- NOT YET APPLIED (deletes live rows; waiting for the owner's approval).
+-- Applied to production on 2026-12-24.
 -- Paste into Supabase SQL Editor and run. Safe to re-run.
 --
 -- Bug: catalog "Have" / "Add another" (and accepting a gift) added the plush to
