@@ -689,7 +689,13 @@ function catalogCategoryLabel(item) {
   return CATALOG_CATEGORY_LABELS[cat] || 'Other';
 }
 
+// Listed by the shop as out of stock, with no 'coming soon' tag, but not
+// released yet. Stops mattering by itself once the shop puts it on sale;
+// remove the handle then, or a later sell-out would read Coming Soon again.
+const UNRELEASED_HANDLES = ['year-of-the-goat-plush-stuffed-animal'];
+
 function isComingSoon(item) {
+  if (!item.available && UNRELEASED_HANDLES.includes(item.handle)) return true;
   const tags = (item.tags || []).map((t) => t.toLowerCase());
   if (tags.includes('coming soon') || tags.includes('tba')) return true;
   const n = item.name.toLowerCase();
